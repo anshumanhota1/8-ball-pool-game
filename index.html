@@ -42,6 +42,11 @@ header { padding: calc(env(safe-area-inset-top) + 8px) 10px 5px; display: flex; 
 .player.on { border: 1px solid #f4c76d; background: linear-gradient(145deg, rgba(112,91,49,.92), rgba(47,54,42,.96)); box-shadow: 0 0 14px #f4c76d33, inset 0 1px #fff3; }
 .player b { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .balls { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 3px; min-height: 10px; font-size: 10px; opacity: 0.9; }
+.potted-balls { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 3px; }
+.potted-label { margin-right: 2px; color: #d7dbea; font-size: 7px; font-weight: 800; letter-spacing: 0.5px; }
+.potted-ball { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; border: 1px solid #ffffffbd; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #fff 0%, var(--ball-color) 48%, #080b12 100%); box-shadow: 0 1px 3px #0008; color: #fff; font: 900 7px/1 system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
+.potted-ball.stripe { background: linear-gradient(180deg, #f3eee1 0 24%, var(--ball-color) 25% 75%, #f3eee1 76% 100%); }
+.potted-ball.eight { background: radial-gradient(circle at 30% 25%, #4b4b50 0%, #101013 62%); }
 .dot { width: 9px; height: 9px; border-radius: 50%; }
 header button { min-height: 0; padding: 0 10px; }
 header button.on { background: linear-gradient(180deg, #fff08a, #ffb31f); color: #261600; }
@@ -270,6 +275,7 @@ function newState(breaker, count, roster) {
   return {
     balls, count,
     players: roster.slice(0, count),
+    pottedBy: Array.from({ length: count }, () => []),
     turn: breaker % count,
     groups: Array(count).fill(null),
     breaking: true, hand: false, winner: null, note: 'Break shot!'
@@ -415,6 +421,11 @@ const botTurn = () => !!G && !!G.s.players[G.s.turn]?.bot;
 const myTurn = () => G && !botTurn() && G.s.winner === null && !G.sim && !G.waiting && (!online() || G.s.turn === net.slot);
 const send = msg => { if (net?.conns) net.conns.forEach(c => { if (c.open) c.send(msg); }); };
 const pack = s => Object.assign({}, s, { balls: s.balls.map(({ n, x, y, on, spin }) => ({ n, x, y, vx: 0, vy: 0, on, spin: spin || 0 })) });
+function ensurePottedBy(state) {
+  const count = state.count || state.players.length;
+  const saved = Array.isArray(state.pottedBy) ? state.pottedBy : [];
+  state.pottedBy = Array.from({ length: count }, (_, i) => Array.isArray(saved[i]) ? saved[i] : []);
+}
 const AIM_TAP_STEP = 0.008;
 const AIM_HOLD_RATE = 0.42;
 let aimHoldDelay = 0, aimHoldFrame = 0, aimHoldDirection = 0, aimHoldLast = 0;
@@ -464,7 +475,9 @@ function rosterFor(count) {
 }
 function startGame(state) {
   streak = 0;
-  G = { s: state, sim: null, waiting: false, pending: null, beforeOn: null };
+  clearPocketAnimations();
+  ensurePottedBy(state);
+  G = { s: state, sim: null, waiting: false, pending: null, beforeOn: null, pocketAnimations: [] };
   angle = -Math.PI / 2;
   threeBalls.forEach(mesh => { mesh.userData.last = null; });
   showScreen('game');
@@ -491,7 +504,26 @@ function refreshHud() {
       dot.style.background = ballColor(x.n);
       balls.appendChild(dot);
     });
-    div.append(b, balls);
+    const pottedBalls = document.createElement('div');
+    pottedBalls.className = 'potted-balls';
+    pottedBalls.setAttribute('aria-label', `${p.name}'s potted balls`);
+    const potted = s.pottedBy?.[i] || [];
+    if (potted.length) {
+      const label = document.createElement('span');
+      label.className = 'potted-label';
+      label.textContent = 'POT';
+      pottedBalls.appendChild(label);
+      potted.forEach(n => {
+        const chip = document.createElement('span');
+        chip.className = 'potted-ball' + (n > 8 ? ' stripe' : '') + (n === 8 ? ' eight' : '');
+        chip.textContent = String(n);
+        chip.title = `Ball ${n} potted by ${p.name}`;
+        chip.setAttribute('aria-label', `Ball ${n}`);
+        chip.style.setProperty('--ball-color', ballColor(n));
+        pottedBalls.appendChild(chip);
+      });
+    }
+    div.append(b, balls, pottedBalls);
     wrap.appendChild(div);
   });
   const cur = s.players[s.turn] || { name: 'Player' };
@@ -540,6 +572,7 @@ function shoot() {
   launchShot(vx, vy, false);
 }
 function applyState(state) {
+  ensurePottedBy(state);
   G.s = state; G.sim = null; G.waiting = false; G.pending = null;
   refreshHud();
 }
@@ -553,6 +586,7 @@ function finishShot() {
     return;
   }
   const shooter = G.s.turn;
+  for (const n of log.potted) if (n !== 0) G.s.pottedBy[shooter].push(n);
   judgeShot(G.s, log, G.beforeOn);
   const potted = log.potted.filter(n => n !== 0).length;
   if (G.s.players[shooter].bot) { streak = 0; if (G.s.winner !== null && !G.s.players[G.s.winner].bot) celebrate(); }
@@ -641,6 +675,19 @@ function advance(dt) {
     const pots = sim.log.potted.length, rails = sim.log.rails;
     sim.log.hitSpeed = 0;
     const moving = stepPhysics(G.s.balls, sim.log, STEP);
+    for (let i = pots; i < sim.log.potted.length; i++) {
+      const ball = byNum(G.s.balls, sim.log.potted[i]);
+      if (!ball) continue;
+      let pocket = POCKETS[0], nearest = Infinity;
+      for (const candidate of POCKETS) {
+        const distance = Math.hypot(ball.x - candidate[0], ball.y - candidate[1]);
+        if (distance < nearest) { nearest = distance; pocket = candidate; }
+      }
+      G.pocketAnimations.push({
+        n: ball.n, x: ball.x, y: ball.y, pocketX: pocket[0], pocketY: pocket[1],
+        age: 0, duration: 0.44, spin: ball.spin || 0
+      });
+    }
     if (sim.log.hitSpeed > 55) tone(1350 + Math.random() * 220, 0.04, Math.min(0.24, sim.log.hitSpeed / 3600), 'sine');
     if (sim.log.rails > rails) tone(230, 0.08, 0.12, 'triangle');
     if (sim.log.potted.length > pots) tone(175, 0.2, 0.22, 'triangle');
@@ -661,7 +708,7 @@ function loadPeer() {
   });
 }
 function leaveRoom(msg) {
-  const old = net; net = null; G = null; drag = null;
+  const old = net; net = null; clearPocketAnimations(); G = null; drag = null;
   if (old?.timer) clearTimeout(old.timer);
   if (old?.peer) { try { old.peer.destroy(); } catch {} }
   showScreen('menu');
@@ -967,6 +1014,37 @@ function updateThreeLine(line, from, to) {
   line.visible = true;
 }
 
+function pocketMotion(pot) {
+  const progress = Math.min(1, pot.age / pot.duration);
+  const approach = Math.min(1, progress / 0.56);
+  const travel = approach * approach * (3 - 2 * approach);
+  const fall = Math.max(0, (progress - 0.4) / 0.6);
+  const sink = fall * fall * (3 - 2 * fall);
+  return {
+    x: pot.x + (pot.pocketX - pot.x) * travel,
+    y: pot.y + (pot.pocketY - pot.y) * travel,
+    sink
+  };
+}
+
+function clearPocketAnimations() {
+  if (!G?.pocketAnimations) return;
+  for (const pot of G.pocketAnimations) if (pot.mesh && threeScene) threeScene.remove(pot.mesh);
+  G.pocketAnimations.length = 0;
+}
+
+function updatePocketAnimations(dt) {
+  if (!G?.pocketAnimations) return;
+  for (let i = G.pocketAnimations.length - 1; i >= 0; i--) {
+    const pot = G.pocketAnimations[i];
+    pot.age += dt;
+    if (pot.age >= pot.duration) {
+      if (pot.mesh && threeScene) threeScene.remove(pot.mesh);
+      G.pocketAnimations.splice(i, 1);
+    }
+  }
+}
+
 function updateThreeCamera() {
   if (!threeCamera || !threeRenderer) return;
   const width = canvas3d.clientWidth || 1, height = canvas3d.clientHeight || 1;
@@ -1206,6 +1284,22 @@ function updateThreeScene() {
     mesh.position.copy(point);
   }
 
+  for (const pot of G.pocketAnimations) {
+    const source = threeBalls.find(mesh => mesh.userData.number === pot.n);
+    if (!source) continue;
+    if (!pot.mesh) {
+      pot.mesh = source.clone();
+      pot.mesh.visible = true;
+      threeScene.add(pot.mesh);
+    }
+    const motion = pocketMotion(pot);
+    pot.mesh.position.copy(tablePoint(
+      motion.x, motion.y, BALL_RADIUS_3D - motion.sink * (BALL_RADIUS_3D + 0.24)
+    ));
+    pot.mesh.scale.setScalar(1 - motion.sink * 0.82);
+    pot.mesh.visible = true;
+  }
+
   const cue = byNum(G.s.balls, 0);
   const showCue = !!cue?.on && G.s.winner === null && (!G.sim || G.sim.delay > 0);
   threeCue.visible = showCue;
@@ -1364,6 +1458,18 @@ function drawBall(b) {
   ctx.restore();
 }
 
+function drawPocketAnimations() {
+  for (const pot of G.pocketAnimations) {
+    const motion = pocketMotion(pot);
+    ctx.save();
+    ctx.translate(motion.x, motion.y);
+    ctx.scale(1 - motion.sink * 0.82, 1 - motion.sink * 0.82);
+    ctx.globalAlpha = 1 - motion.sink * 0.72;
+    drawBall({ n: pot.n, x: 0, y: 0, on: true, spin: pot.spin });
+    ctx.restore();
+  }
+}
+
 function drawCue(cue, cueCfg) {
   let pull = 24 + ($('power').value / 100) * 85;
   if (G.sim && G.sim.delay > 0) {
@@ -1396,6 +1502,7 @@ function render(now) {
   const dt = Math.min(0.05, (now - (render.last || now)) / 1000 || 0.016);
   render.last = now;
   advance(dt);
+  updatePocketAnimations(dt);
   if (G) updateShootButton();
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1476,6 +1583,7 @@ function render(now) {
 
   // Balls
   for (const ball of G.s.balls) drawBall(ball);
+  drawPocketAnimations();
   if (cue?.on && G.s.winner === null && (!G.sim || G.sim.delay > 0)) drawCue(cue, cueCfg);
 
   ctx.restore();
