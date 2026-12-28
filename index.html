@@ -426,6 +426,24 @@ function ensurePottedBy(state) {
   const saved = Array.isArray(state.pottedBy) ? state.pottedBy : [];
   state.pottedBy = Array.from({ length: count }, (_, i) => Array.isArray(saved[i]) ? saved[i] : []);
 }
+let lastAimSentAt = 0, aimSendTimer = 0;
+function sendAimUpdate(force = false) {
+  if (!online() || !G || !myTurn()) return;
+  const now = performance.now();
+  const interval = 40;
+  if (!force && now - lastAimSentAt < interval) {
+    if (!aimSendTimer) aimSendTimer = setTimeout(() => {
+      aimSendTimer = 0;
+      sendAimUpdate(true);
+    }, interval - (now - lastAimSentAt));
+    return;
+  }
+  if (aimSendTimer) clearTimeout(aimSendTimer);
+  aimSendTimer = 0;
+  lastAimSentAt = now;
+  const cue = byNum(G.s.balls, 0);
+  send({ t: 'aim', slot: net.slot, angle, power: Number($('power').value), cueX: cue?.x, cueY: cue?.y });
+}
 const AIM_TAP_STEP = 0.008;
 const AIM_HOLD_RATE = 0.42;
 let aimHoldDelay = 0, aimHoldFrame = 0, aimHoldDirection = 0, aimHoldLast = 0;
@@ -433,6 +451,7 @@ let aimHoldDelay = 0, aimHoldFrame = 0, aimHoldDirection = 0, aimHoldLast = 0;
 function nudgeAim(direction, radians = AIM_TAP_STEP) {
   if (!myTurn()) return;
   angle += direction * radians * CUES[cueIdx].aim;
+  sendAimUpdate();
 }
 
 function stopAimHold() {
@@ -568,6 +587,7 @@ function shoot() {
   const speed = MAX_SPEED * ($('power').value / 100);
   const vx = Math.cos(angle) * speed, vy = Math.sin(angle) * speed;
   const cue = byNum(G.s.balls, 0);
+  sendAimUpdate(true);
   send({ t: 'shot', x: cue.x, y: cue.y, vx, vy });
   launchShot(vx, vy, false);
 }
@@ -729,11 +749,16 @@ function bindHost(session) {
       if (net !== session) return;
       if (d?.t === 'join') {
         const slot = session.roster.length;
+        conn.slot = slot;
         session.roster.push({ name: cleanName(d.name) || 'Player ' + (slot + 1), avatar: Number(d.avatar) || 0 });
         conn.send({ t: 'welcome', slot, roster: session.roster, boardIdx });
         send({ t: 'roster', roster: session.roster });
         updateRoster();
-      } else if (G) { send(d); handleNet(d); }
+      } else if (G) {
+        const message = d?.t === 'aim' ? Object.assign({}, d, { slot: conn.slot }) : d;
+        send(message);
+        handleNet(message);
+      }
     });
   });
 }
@@ -787,6 +812,15 @@ function handleNet(d) {
   if (d.t === 'welcome') { net.slot = d.slot; net.roster = d.roster; if (typeof d.boardIdx === 'number') boardIdx = d.boardIdx % BOARDS.length; updateRoster(); }
   else if (d.t === 'roster') { net.roster = d.roster; updateRoster(); }
   else if (d.t === 'start' && d.state) { if (typeof d.boardIdx === 'number') boardIdx = d.boardIdx % BOARDS.length; startGame(d.state); }
+  else if (d.t === 'aim' && G && !G.sim && !G.waiting && d.slot === G.s.turn && d.slot !== net.slot) {
+    if (Number.isFinite(d.angle)) angle = d.angle;
+    if (Number.isFinite(d.power)) $('power').value = String(Math.max(8, Math.min(100, d.power)));
+    const cue = byNum(G.s.balls, 0);
+    if (G.s.hand && cue?.on && Number.isFinite(d.cueX) && Number.isFinite(d.cueY) && spotFree(G.s.balls, d.cueX, d.cueY, cue)) {
+      cue.x = d.cueX;
+      cue.y = d.cueY;
+    }
+  }
   else if (d.t === 'shot' && G && G.s.turn !== net.slot) { Object.assign(byNum(G.s.balls, 0), { x: d.x, y: d.y }); angle = Math.atan2(d.vy, d.vx); launchShot(d.vx, d.vy, true); }
   else if (d.t === 'state' && G && d.state) { if (G.sim) G.pending = d.state; else applyState(d.state); }
 }
@@ -1321,7 +1355,7 @@ function updateThreeScene() {
   }
 
   threeAimLine.visible = false; threeObjectLine.visible = false; threeGhostBall.visible = false;
-  if (cue?.on && G.s.winner === null && !G.sim && myTurn()) {
+  if (cue?.on && G.s.winner === null && !G.sim && (myTurn() || (online() && !G.waiting))) {
     const preview = previewShot(G.s.balls, cue.x, cue.y, angle);
     const start = tablePoint(cue.x, cue.y, BALL_RADIUS_3D + 0.018);
     const contact = tablePoint(preview.hx, preview.hy, BALL_RADIUS_3D + 0.018);
@@ -1529,7 +1563,7 @@ function render(now) {
 
   // Aim guide + ghost ball + deflection
   const cue = byNum(G.s.balls, 0);
-  if (cue?.on && G.s.winner === null && !G.sim && myTurn()) {
+  if (cue?.on && G.s.winner === null && !G.sim && (myTurn() || (online() && !G.waiting))) {
     const p = previewShot(G.s.balls, cue.x, cue.y, angle);
     ctx.save();
     ctx.lineCap = 'round';
@@ -1681,6 +1715,7 @@ function initUi() {
   bindAimButton('left', -1);
   bindAimButton('right', 1);
   $('shoot').onclick = () => { unlockAudio(); shoot(); };
+  $('power').addEventListener('input', () => sendAimUpdate());
   $('rematch').onclick = () => {
     if (!G) return;
     const state = newState((G.s.turn + 1) % G.s.count, G.s.count, G.s.players);
@@ -1706,6 +1741,7 @@ function initUi() {
     }
     drag = { mode: 'aim' };
     angle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
+    sendAimUpdate(true);
   });
   window.addEventListener('pointermove', e => {
     if (orbitDrag) {
@@ -1722,9 +1758,10 @@ function initUi() {
     if (drag.mode === 'cue') {
       const nx = Math.max(R + 4, Math.min(W - R - 4, pt.x));
       const ny = Math.max(R + 4, Math.min(H - R - 4, pt.y));
-      if (spotFree(G.s.balls, nx, ny, cue)) { cue.x = nx; cue.y = ny; }
+      if (spotFree(G.s.balls, nx, ny, cue)) { cue.x = nx; cue.y = ny; sendAimUpdate(); }
     } else {
       angle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
+      sendAimUpdate();
     }
   });
   const releasePointer = () => {
