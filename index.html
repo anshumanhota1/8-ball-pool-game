@@ -83,6 +83,16 @@ input, select { background: #0b0f24; border-color: #ffffff2b; }
 @keyframes turn { to { box-shadow: 0 0 20px #4fe3ff88; } }
 #msg { color: #dfe6ff; font-size: 14px; }
 #power { accent-color: #4fe3ff; }
+.aim-control { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border: 1px solid #ffffff24; border-radius: 15px; background: #ffffff10; }
+.aim-caption { color: #dfe6ff; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+.aim-control button { width: 44px; min-height: 44px; padding: 0; border-radius: 11px; font-size: 17px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.aim-control button:active:not(:disabled) { transform: scale(0.94); background: linear-gradient(180deg, #4b79ff, #3547b6); }
+.aim-control button:focus-visible { outline: 2px solid #4fe3ff; outline-offset: 2px; }
+@media (max-width: 380px) {
+  .aim-control { gap: 3px; padding: 3px 4px; }
+  .aim-caption { display: none; }
+  .aim-control button { width: 40px; }
+}
 </style>
 </head>
 <body>
@@ -142,8 +152,11 @@ input, select { background: #0b0f24; border-color: #ffffff2b; }
   <div id="msg" aria-live="polite"></div>
   <div id="stage"><canvas id="table"></canvas><canvas id="table3d" aria-label="3D pool table"></canvas></div>
   <footer>
-    <button id="left" aria-label="Aim left">↺</button>
-    <button id="right" aria-label="Aim right">↻</button>
+    <div class="aim-control" role="group" aria-label="Aim controls">
+      <span class="aim-caption">AIM</span>
+      <button id="left" aria-label="Aim left" title="Tap for a small correction; hold to keep turning">◀</button>
+      <button id="right" aria-label="Aim right" title="Tap for a small correction; hold to keep turning">▶</button>
+    </div>
     <input type="range" id="power" min="8" max="100" value="62" aria-label="Power">
     <button class="gold" id="shoot">Shoot</button>
   </footer>
@@ -402,6 +415,42 @@ const botTurn = () => !!G && !!G.s.players[G.s.turn]?.bot;
 const myTurn = () => G && !botTurn() && G.s.winner === null && !G.sim && !G.waiting && (!online() || G.s.turn === net.slot);
 const send = msg => { if (net?.conns) net.conns.forEach(c => { if (c.open) c.send(msg); }); };
 const pack = s => Object.assign({}, s, { balls: s.balls.map(({ n, x, y, on, spin }) => ({ n, x, y, vx: 0, vy: 0, on, spin: spin || 0 })) });
+const AIM_TAP_STEP = 0.008;
+const AIM_HOLD_RATE = 0.42;
+let aimHoldDelay = 0, aimHoldFrame = 0, aimHoldDirection = 0, aimHoldLast = 0;
+
+function nudgeAim(direction, radians = AIM_TAP_STEP) {
+  if (!myTurn()) return;
+  angle += direction * radians * CUES[cueIdx].aim;
+}
+
+function stopAimHold() {
+  clearTimeout(aimHoldDelay);
+  cancelAnimationFrame(aimHoldFrame);
+  aimHoldDelay = aimHoldFrame = aimHoldDirection = 0;
+}
+
+function startAimHold(direction, event) {
+  if (!myTurn()) return;
+  stopAimHold();
+  event.preventDefault();
+  event.currentTarget.setPointerCapture(event.pointerId);
+  unlockAudio();
+  aimHoldDirection = direction;
+  nudgeAim(direction);
+  aimHoldLast = performance.now();
+  aimHoldDelay = setTimeout(() => {
+    aimHoldDelay = 0;
+    const turn = now => {
+      if (!aimHoldDirection || !myTurn()) { stopAimHold(); return; }
+      const elapsed = Math.min(0.05, Math.max(0, (now - aimHoldLast) / 1000));
+      aimHoldLast = now;
+      nudgeAim(aimHoldDirection, AIM_HOLD_RATE * elapsed);
+      aimHoldFrame = requestAnimationFrame(turn);
+    };
+    aimHoldFrame = requestAnimationFrame(turn);
+  }, 220);
+}
 
 function showScreen(id) {
   ['menu', 'lobby', 'game'].forEach(x => { $(x).hidden = x !== id; });
@@ -446,7 +495,7 @@ function refreshHud() {
     wrap.appendChild(div);
   });
   const cur = s.players[s.turn] || { name: 'Player' };
-  $('msg').textContent = (s.note ? s.note + ' · ' : '') + (s.winner === null ? (online() && s.turn === net.slot ? 'Your turn' : cur.name + "'s turn") + (targetRule().text ? ' · hit ' + targetRule().text : ' · touch to aim, then tap Shoot') : '');
+  $('msg').textContent = (s.note ? s.note + ' · ' : '') + (s.winner === null ? (online() && s.turn === net.slot ? 'Your turn' : cur.name + "'s turn") + (targetRule().text ? ' · hit ' + targetRule().text : ' · drag to aim or hold the aim arrows') : '');
   const can = !!myTurn();
   ['shoot', 'left', 'right', 'power'].forEach(id => { $(id).disabled = !can; });
   $('over').hidden = s.winner === null || !!G.sim;
@@ -1513,8 +1562,16 @@ function initUi() {
   $('cancel').onclick = () => leaveRoom('');
   $('quit').onclick = () => leaveRoom('');
   $('leave').onclick = () => leaveRoom('');
-  $('left').onclick = () => { angle -= 0.06 * CUES[cueIdx].aim; };
-  $('right').onclick = () => { angle += 0.06 * CUES[cueIdx].aim; };
+  const bindAimButton = (id, direction) => {
+    const button = $(id);
+    button.addEventListener('pointerdown', event => startAimHold(direction, event));
+    button.addEventListener('lostpointercapture', stopAimHold);
+    button.addEventListener('click', event => {
+      if (event.detail === 0) { unlockAudio(); nudgeAim(direction); }
+    });
+  };
+  bindAimButton('left', -1);
+  bindAimButton('right', 1);
   $('shoot').onclick = () => { unlockAudio(); shoot(); };
   $('rematch').onclick = () => {
     if (!G) return;
@@ -1563,11 +1620,13 @@ function initUi() {
     }
   });
   const releasePointer = () => {
+    stopAimHold();
     drag = null; orbitDrag = null;
     $('stage').style.cursor = rotateMode ? 'grab' : '';
   };
   window.addEventListener('pointerup', releasePointer);
   window.addEventListener('pointercancel', releasePointer);
+  window.addEventListener('blur', stopAimHold);
   window.addEventListener('resize', resizeCanvas);
   if (window.ResizeObserver) new ResizeObserver(() => { if (!$('game').hidden) resizeCanvas(); }).observe($('stage'));
 }
