@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#1a120d">
 <title>Pool Club</title>
-<meta name="claude:search" content="Mobile 8-ball pool game for two to four players sharing a phone. Pull back and release to shoot, with 3D table, selectable cloths, cues and avatars, and potting streaks.">
+<meta name="claude:search" content="Mobile 8-ball pool game for two to four players sharing a phone. Touch to aim, then tap Shoot; includes a robot opponent, with 3D table, selectable cloths, cues and avatars, and potting streaks.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Unbounded:wght@800&display=swap">
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 html, body { height: 100%; overflow: hidden; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: radial-gradient(ellipse at 50% 45%, #3a2a1f, #1a120d 55%, #0a0706); }
@@ -65,6 +66,23 @@ button{border-radius:14px}
 #pop.show{animation:pop 1.3s ease-out}@keyframes pop{0%{opacity:0;transform:scale(.4)}20%{opacity:1;transform:scale(1.15)}75%{opacity:1;transform:scale(1)}100%{opacity:0;transform:translateY(-30px)}}
 .conf{position:fixed;z-index:11;top:-20px;width:9px;height:14px;pointer-events:none;animation:fall 2.4s linear forwards}@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 @media (prefers-reduced-motion:reduce){.conf{display:none}.player.on{animation:none}}
+body, button, input, select { font-family: "Outfit", system-ui, sans-serif; }
+body { background: radial-gradient(ellipse at 50% 0%, #3b2a8c, #141a3a 45%, #080a16); }
+.title { font-family: "Unbounded", "Outfit", sans-serif; font-size: min(10vw, 40px); letter-spacing: 0; text-shadow: 0 0 28px #7c6cff; }
+.tag { letter-spacing: 0; font-size: 14px; font-weight: 500; color: #b8c2ff; text-transform: lowercase; }
+.tag::first-letter { text-transform: uppercase; }
+.label { text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 600; }
+.card, #over { background: #ffffff0f; border: 1px solid #ffffff24; backdrop-filter: blur(14px); }
+#over { background: #171c3df2; }
+button { background: #ffffff17; box-shadow: inset 0 0 0 1px #ffffff26; font-size: 15px; font-weight: 700; }
+button.gold, #local { background: linear-gradient(135deg, #6c5cff, #19c3fb); color: #fff; box-shadow: 0 8px 22px #4d6bff66; }
+input, select { background: #0b0f24; border-color: #ffffff2b; }
+.pick.on, .av.on { border-color: #4fe3ff; background: #4fe3ff26; }
+.player { background: #ffffff12; }
+.player.on { background: #6c5cff55; border-color: #4fe3ff; }
+@keyframes turn { to { box-shadow: 0 0 20px #4fe3ff88; } }
+#msg { color: #dfe6ff; font-size: 14px; }
+#power { accent-color: #4fe3ff; }
 </style>
 </head>
 <body>
@@ -107,6 +125,7 @@ button{border-radius:14px}
     <div id="roomCode">…</div>
     <p class="note" id="roster">Preparing room…</p>
     <button class="gold" id="startGroup" hidden>Start match</button>
+    <button id="botLobby">🤖 No one joining? Play with robot</button>
     <button id="share">Copy code</button>
     <button id="cancel">Cancel</button>
   </div>
@@ -116,7 +135,7 @@ button{border-radius:14px}
   <header>
     <div class="players" id="players"></div>
     <button id="bgm" class="on" aria-label="Music">♪</button>
-    <button id="tiltBtn" class="on" aria-label="Table view">3D</button>
+    <button id="tiltBtn" class="on" aria-label="Switch between 3D and 2D">2D</button>
     <button id="rotateBtn" disabled aria-label="Toggle table rotation" aria-pressed="false" title="Drag to rotate table">↻</button>
     <button id="quit" aria-label="Exit">✕</button>
   </header>
@@ -150,12 +169,12 @@ const ballColor = n => n === 8 ? '#0d0d10' : BALL_COLORS[n > 8 ? n - 8 : n];
 const ballGroup = n => (n === 0 || n === 8) ? null : (n < 8 ? 'solid' : 'stripe');
 
 const BOARDS = [
-  { name: 'Tournament',   felt: '#197a4c', felt2: '#0b4a2e', wood: ['#5b2415', '#2b0e08', '#8a3f24'], metal: '#c9a24a' },
-  { name: 'Emerald',      felt: '#0c6a58', felt2: '#063d34', wood: ['#4a2c19', '#22120a', '#76492a'], metal: '#c9a24a' },
-  { name: 'Sapphire',     felt: '#1b5fa6', felt2: '#0b3565', wood: ['#1d1a19', '#080707', '#3b3330'], metal: '#c5ccd3' },
-  { name: 'Crimson',      felt: '#8f1d2c', felt2: '#500c17', wood: ['#3a130f', '#150605', '#66271b'], metal: '#c9a24a' },
-  { name: 'Classic Blue', felt: '#2a8cba', felt2: '#125675', wood: ['#8a5a2e', '#4d2d13', '#bd8a50'], metal: '#c5ccd3' },
-  { name: 'Desert',       felt: '#a0814f', felt2: '#655030', wood: ['#43261a', '#1f0f09', '#6e432b'], metal: '#b88a46' }
+  { name: 'Midnight', felt: '#2454d6', felt2: '#12308a', wood: ['#171a22', '#07080c', '#343a4a'], metal: '#cfd6e4' },
+  { name: 'Aqua',     felt: '#0fa3a3', felt2: '#07676d', wood: ['#e8e9ec', '#b9bcc4', '#ffffff'], metal: '#8c95a6' },
+  { name: 'Violet',   felt: '#6d3fd1', felt2: '#41218c', wood: ['#1b1528', '#0a0712', '#3a2d58'], metal: '#e7b7ff' },
+  { name: 'Ruby',     felt: '#c22748', felt2: '#7c102b', wood: ['#1c1c20', '#09090b', '#3c3c44'], metal: '#e8c372' },
+  { name: 'Jade',     felt: '#109b67', felt2: '#08623f', wood: ['#20242a', '#0c0e11', '#414852'], metal: '#e8c372' },
+  { name: 'Graphite', felt: '#4a5568', felt2: '#2a313f', wood: ['#0f1115', '#030405', '#2a2f39'], metal: '#4fe3ff' }
 ];
 
 const CUES = [
@@ -374,12 +393,13 @@ let boardIdx = Number(store.get('pool_board') || 0) % BOARDS.length;
 let cueIdx = Number(store.get('pool_cue') || 0) % CUES.length;
 let avatarIdx = Number(store.get('pool_avatar') || 0) % AVATARS.length;
 let tiltOn = true, angle = -Math.PI / 2, drag = null;
-let cameraAzimuth = Math.asin(0.02 / 0.34), cameraElevation = Math.asin(0.94);
+let cameraAzimuth = Math.asin(0.02 / 0.34), cameraElevation = 0.9;
 let rotateMode = false, orbitDrag = null;
 let G = null, net = null;
 
 const online = () => !!net;
-const myTurn = () => G && G.s.winner === null && !G.sim && !G.waiting && (!online() || G.s.turn === net.slot);
+const botTurn = () => !!G && !!G.s.players[G.s.turn]?.bot;
+const myTurn = () => G && !botTurn() && G.s.winner === null && !G.sim && !G.waiting && (!online() || G.s.turn === net.slot);
 const send = msg => { if (net?.conns) net.conns.forEach(c => { if (c.open) c.send(msg); }); };
 const pack = s => Object.assign({}, s, { balls: s.balls.map(({ n, x, y, on, spin }) => ({ n, x, y, vx: 0, vy: 0, on, spin: spin || 0 })) });
 
@@ -426,7 +446,7 @@ function refreshHud() {
     wrap.appendChild(div);
   });
   const cur = s.players[s.turn] || { name: 'Player' };
-  $('msg').textContent = (s.note ? s.note + ' · ' : '') + (s.winner === null ? (online() && s.turn === net.slot ? 'Your turn' : cur.name + "'s turn") + ' · pull back to shoot' : '');
+  $('msg').textContent = (s.note ? s.note + ' · ' : '') + (s.winner === null ? (online() && s.turn === net.slot ? 'Your turn' : cur.name + "'s turn") + (targetRule().text ? ' · hit ' + targetRule().text : ' · touch to aim, then tap Shoot') : '');
   const can = !!myTurn();
   ['shoot', 'left', 'right', 'power'].forEach(id => { $(id).disabled = !can; });
   $('over').hidden = s.winner === null || !!G.sim;
@@ -441,8 +461,29 @@ function launchShot(vx, vy, remote) {
   G.s.note = '';
   refreshHud();
 }
+const groupName = g => g === 'solid' ? 'solids (1–7)' : 'stripes (9–15)';
+/* what the player on turn must hit first */
+function targetRule() {
+  const s = G.s, mine = s.groups[s.turn];
+  if (!mine) return { ok: b => s.breaking || b.n !== 8, text: s.breaking ? '' : 'any ball except 8' };
+  if (!s.balls.some(b => b.on && ballGroup(b.n) === mine)) return { ok: b => b.n === 8, text: 'the 8 ball' };
+  return { ok: b => ballGroup(b.n) === mine, text: groupName(mine) };
+}
+function wrongAim() {
+  if (!myTurn()) return false;
+  const cue = byNum(G.s.balls, 0);
+  const hit = cue?.on && previewShot(G.s.balls, cue.x, cue.y, angle).hitBall;
+  return !!hit && !targetRule().ok(hit);
+}
+function updateShootButton() {
+  const wrong = !!G && wrongAim();
+  $('shoot').disabled = !G || !myTurn() || wrong;
+  const label = wrong ? 'Wrong ball' : 'Shoot';
+  if ($('shoot').textContent !== label) $('shoot').textContent = label;
+}
+
 function shoot() {
-  if (!myTurn()) return;
+  if (!myTurn() || wrongAim()) return;
   const speed = MAX_SPEED * ($('power').value / 100);
   const vx = Math.cos(angle) * speed, vy = Math.sin(angle) * speed;
   const cue = byNum(G.s.balls, 0);
@@ -465,7 +506,8 @@ function finishShot() {
   const shooter = G.s.turn;
   judgeShot(G.s, log, G.beforeOn);
   const potted = log.potted.filter(n => n !== 0).length;
-  if (G.s.winner !== null) { celebrate(); }
+  if (G.s.players[shooter].bot) { streak = 0; if (G.s.winner !== null && !G.s.players[G.s.winner].bot) celebrate(); }
+  else if (G.s.winner !== null) { if (!G.s.players[G.s.winner].bot) celebrate(); }
   else if (G.s.hand) { streak = 0; pop('Foul!'); }
   else if (potted && G.s.turn === shooter) { streak++; pop(streak > 1 ? '🔥 ' + streak + ' in a row!' : potted > 1 ? 'Double pot!' : 'Nice pot!'); buzz(40); }
   else streak = 0;
@@ -486,7 +528,57 @@ function celebrate() {
   }
 }
 
+function startBot() {
+  unlockAudio();
+  const me = { name: cleanName($('name').value) || 'You', avatar: avatarIdx };
+  startGame(newState(0, 2, [me, { name: 'Robot', avatar: (avatarIdx + 3) % AVATARS.length, bot: true }]));
+}
+function botPlan() {
+  const s = G.s, cue = byNum(s.balls, 0), live = s.balls.filter(b => b.on && b.n);
+  const group = s.groups[s.turn];
+  let targets = live.filter(b => group ? ballGroup(b.n) === group : b.n !== 8);
+  if (!targets.length) targets = live.filter(b => b.n === 8);
+  const clear = (ax, ay, bx, by, skip) => live.every(b => {
+    if (skip.includes(b)) return true;
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((b.x - ax) * dx + (b.y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(b.x - ax - dx * t, b.y - ay - dy * t) >= 2 * R;
+  });
+  if (s.breaking) return { a: Math.atan2(H * 0.28 - cue.y, W / 2 - cue.x), speed: MAX_SPEED * 0.92 };
+  let best = null;
+  for (const b of targets) for (const [px, py] of POCKETS) {
+    const d2 = Math.hypot(px - b.x, py - b.y), ux = (px - b.x) / d2, uy = (py - b.y) / d2;
+    const gx = b.x - ux * 2 * R, gy = b.y - uy * 2 * R, d1 = Math.hypot(gx - cue.x, gy - cue.y);
+    const cut = ((gx - cue.x) * ux + (gy - cue.y) * uy) / (d1 || 1);
+    if (cut < 0.3 || !clear(cue.x, cue.y, gx, gy, [b]) || !clear(b.x, b.y, px, py, [b])) continue;
+    const score = cut / (1 + (d1 + d2) / 500);
+    if (!best || score > best.score) best = { score, a: Math.atan2(gy - cue.y, gx - cue.x), speed: 420 + d1 * 0.8 + d2 * 0.9 / cut };
+  }
+  if (!best) {
+    const near = targets.slice().sort((a, b) => Math.hypot(a.x - cue.x, a.y - cue.y) - Math.hypot(b.x - cue.x, b.y - cue.y));
+    const b = near.find(t => clear(cue.x, cue.y, t.x, t.y, [t])) || near[0];
+    best = { a: Math.atan2(b.y - cue.y, b.x - cue.x), speed: 950 };
+  }
+  return { a: best.a + (Math.random() - 0.5) * 0.024, speed: Math.min(MAX_SPEED, best.speed) };
+}
+function botStep(dt) {
+  if (!botTurn() || G.sim || G.s.winner !== null) return;
+  G.botTime = (G.botTime || 0) + Math.min(dt, 0.05);
+  if (!G.plan && G.botTime > 0.7) {
+    G.plan = botPlan();
+    angle = G.plan.a;
+    $('power').value = Math.round(G.plan.speed / MAX_SPEED * 100);
+  }
+  if (G.botTime > 1.6) {
+    const { a, speed } = G.plan;
+    G.plan = null; G.botTime = 0;
+    launchShot(Math.cos(a) * speed, Math.sin(a) * speed, false);
+    $('power').value = 62;
+  }
+}
+
 function advance(dt) {
+  if (G) botStep(dt);
   if (!G || !G.sim) return;
   const sim = G.sim;
   if (sim.delay > 0) {
@@ -655,25 +747,11 @@ function makeCanvas(w, h) {
   return c;
 }
 function woodCanvas(colors) {
-  const image = makeCanvas(1024, 512), p = image.getContext('2d'), random = seeded(7919);
+  const image = makeCanvas(1024, 512), p = image.getContext('2d');
   const [base, dark, light] = colors;
-  p.fillStyle = base; p.fillRect(0, 0, 1024, 512);
-  // grain lines repeat every 1024px so the texture tiles cleanly
-  for (let i = 0; i < 420; i++) {
-    const y = random() * 512, amp = 2 + random() * 9, phase = random() * 7, waves = 1 + Math.floor(random() * 3);
-    p.strokeStyle = random() < 0.68 ? dark : light;
-    p.globalAlpha = 0.08 + random() * 0.3;
-    p.lineWidth = 0.6 + random() * random() * 5;
-    p.beginPath();
-    for (let x = 0; x <= 1024; x += 16) {
-      const yy = y + Math.sin(x / 1024 * Math.PI * 2 * waves + phase) * amp;
-      if (x) p.lineTo(x, yy); else p.moveTo(x, yy);
-    }
-    p.stroke();
-  }
-  p.globalAlpha = 0.28; p.fillStyle = dark;
-  for (let i = 0; i < 5000; i++) p.fillRect(random() * 1024, random() * 512, 1 + random() * 5, 1);
-  p.globalAlpha = 1;
+  const sheen = p.createLinearGradient(0, 0, 0, 512);
+  [[0, base], [0.25, light], [0.5, base], [0.75, dark], [1, base]].forEach(s => sheen.addColorStop(...s));
+  p.fillStyle = sheen; p.fillRect(0, 0, 1024, 512);
   return image;
 }
 /* Cloth: long side horizontal, covers the bed plus the cushion footing */
@@ -842,30 +920,27 @@ function updateThreeLine(line, from, to) {
 
 function updateThreeCamera() {
   if (!threeCamera || !threeRenderer) return;
-  const width = canvas3d.clientWidth || $('stage').clientWidth - 12;
-  const height = canvas3d.clientHeight || $('stage').clientHeight - 12;
-  const aspect = Math.max(0.3, width / Math.max(1, height));
-  threeCamera.aspect = aspect;
-  const tanHalfFov = Math.tan(threeLib.MathUtils.degToRad(threeCamera.fov / 2));
-  if (tiltOn) {
-    const halfWidth = 5.65 * Math.abs(Math.cos(cameraAzimuth)) + 3.15 * Math.abs(Math.sin(cameraAzimuth));
-    const halfHeight = Math.sin(cameraElevation) * (5.65 * Math.abs(Math.sin(cameraAzimuth)) + 3.15 * Math.abs(Math.cos(cameraAzimuth))) + 0.6 * Math.cos(cameraElevation);
-    const distance = Math.max(8, halfWidth / (tanHalfFov * aspect), halfHeight / tanHalfFov) * (view.portrait ? 1.17 : 1.08);
-    threeCamera.up.set(0, 1, 0);
-    const horizontal = Math.cos(cameraElevation);
-    threeCamera.position.set(
-      distance * horizontal * Math.sin(cameraAzimuth),
-      distance * Math.sin(cameraElevation),
-      distance * horizontal * Math.cos(cameraAzimuth)
-    );
-  } else {
-    const p = view.portrait;
-    const distance = Math.max((p ? 3.15 : 5.65) / (tanHalfFov * aspect), (p ? 5.65 : 3.15) / tanHalfFov) * 1.08;
-    threeCamera.up.set(p ? -1 : 0, 0, p ? 0 : -1);
-    threeCamera.position.set(p ? 0.01 : 0, distance, p ? 0 : 0.01);
+  const width = canvas3d.clientWidth || 1, height = canvas3d.clientHeight || 1;
+  threeCamera.aspect = width / height;
+  const p = view.portrait;
+  if (tiltOn) threeCamera.up.set(0, 1, 0);
+  else threeCamera.up.set(p ? -1 : 0, 0, p ? 0 : -1);
+  const el = tiltOn ? cameraElevation : Math.PI / 2 - 0.001, az = tiltOn ? cameraAzimuth : (p ? Math.PI / 2 : 0);
+  const dir = new threeLib.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+  const corner = new threeLib.Vector3();
+  // move back until every corner of the table is on screen
+  for (let distance = 7; distance < 60; distance += 0.25) {
+    threeCamera.position.copy(dir).multiplyScalar(distance);
+    threeCamera.lookAt(0, 0, 0);
+    threeCamera.updateProjectionMatrix();
+    threeCamera.updateMatrixWorld();
+    let fits = true;
+    for (const x of [-5.6, 5.6]) for (const z of [-3.1, 3.1]) {
+      corner.set(x, 0.25, z).project(threeCamera);
+      if (Math.abs(corner.x) > 0.99 || Math.abs(corner.y) > 0.99) fits = false;
+    }
+    if (fits) break;
   }
-  threeCamera.lookAt(0, 0, 0);
-  threeCamera.updateProjectionMatrix();
 }
 
 function updateThreeBoard() {
@@ -1128,7 +1203,7 @@ function updateThreeScene() {
 function loadThreeRenderer() {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js';
+    script.src = 'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js';
     script.onload = () => window.THREE ? resolve(window.THREE) : reject(new Error('Three.js loaded without its API.'));
     script.onerror = () => reject(new Error('Could not load Three.js from the CDN.'));
     document.head.appendChild(script);
@@ -1272,6 +1347,7 @@ function render(now) {
   const dt = Math.min(0.05, (now - (render.last || now)) / 1000 || 0.016);
   render.last = now;
   advance(dt);
+  if (G) updateShootButton();
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!G) { requestAnimationFrame(render); return; }
@@ -1361,7 +1437,11 @@ function render(now) {
 function initUi() {
   const playRow = $('local').parentElement;
   $('name').parentElement.after(playRow);
-  $('local').textContent = '▶ Play now';
+  $('local').textContent = '▶ Play with friends';
+  const bot = document.createElement('button');
+  bot.textContent = '🤖 Play with robot'; bot.style.cssText = 'min-height:56px;font-size:18px';
+  bot.onclick = startBot; playRow.after(bot);
+  $('botLobby').onclick = () => { leaveRoom(''); startBot(); };
   $('name').value = store.get('pool_name') || '';
   $('name').addEventListener('input', () => store.set('pool_name', cleanName($('name').value)));
 
@@ -1398,7 +1478,7 @@ function initUi() {
   $('tiltBtn').onclick = () => {
     tiltOn = !tiltOn;
     $('tiltBtn').classList.toggle('on', tiltOn);
-    $('tiltBtn').textContent = tiltOn ? '3D' : 'Top';
+    $('tiltBtn').textContent = tiltOn ? '2D' : '3D';
     if (!tiltOn) {
       rotateMode = false;
       $('rotateBtn').classList.remove('on');
@@ -1459,14 +1539,15 @@ function initUi() {
       drag = { mode: 'cue' };
       return;
     }
-    drag = { mode: 'pull', pt, sx: e.clientX, sy: e.clientY, dist: 0 };
+    drag = { mode: 'aim' };
+    angle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
   });
   window.addEventListener('pointermove', e => {
     if (orbitDrag) {
       const dx = e.clientX - orbitDrag.x, dy = e.clientY - orbitDrag.y;
       orbitDrag.x = e.clientX; orbitDrag.y = e.clientY;
       cameraAzimuth = ((cameraAzimuth - dx * 0.006 + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-      cameraElevation = Math.max(1.1, Math.min(1.48, cameraElevation + dy * 0.003));
+      cameraElevation = Math.max(0.6, Math.min(1.48, cameraElevation + dy * 0.003));
       updateThreeCamera();
       return;
     }
@@ -1478,34 +1559,17 @@ function initUi() {
       const ny = Math.max(R + 4, Math.min(H - R - 4, pt.y));
       if (spotFree(G.s.balls, nx, ny, cue)) { cue.x = nx; cue.y = ny; }
     } else {
-      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-      drag.dist = Math.hypot(dx, dy);
-      if (drag.dist < 14) return;
-      drag.pulled = true;
-      const box = $('stage').getBoundingClientRect(), mx = box.left + box.width / 2, my = box.top + box.height / 2;
-      const a = clientToTable(mx, my), b = clientToTable(mx - dx / drag.dist * 60, my - dy / drag.dist * 60);
-      angle = Math.atan2(b.y - a.y, b.x - a.x);
-      const power = Math.round(Math.max(8, Math.min(100, (drag.dist - 30) / 1.6)));
-      $('power').value = power;
-      $('msg').textContent = drag.dist < 34 ? 'Let go here to cancel' : 'Power ' + power + '% · let go to shoot';
+      angle = Math.atan2(pt.y - cue.y, pt.x - cue.x);
     }
   });
-  const releasePointer = e => {
-    const d = drag;
-    if (d?.mode === 'pull' && myTurn()) {
-      if (e.type === 'pointerup' && d.pulled && d.dist >= 34) { buzz(15); shoot(); }
-      else {
-        const cue = byNum(G.s.balls, 0);
-        if (e.type === 'pointerup' && !d.pulled) angle = Math.atan2(d.pt.y - cue.y, d.pt.x - cue.x);
-        refreshHud();
-      }
-    }
+  const releasePointer = () => {
     drag = null; orbitDrag = null;
     $('stage').style.cursor = rotateMode ? 'grab' : '';
   };
   window.addEventListener('pointerup', releasePointer);
   window.addEventListener('pointercancel', releasePointer);
   window.addEventListener('resize', resizeCanvas);
+  if (window.ResizeObserver) new ResizeObserver(() => { if (!$('game').hidden) resizeCanvas(); }).observe($('stage'));
 }
 
 initUi();
